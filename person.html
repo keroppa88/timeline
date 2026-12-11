@@ -75,13 +75,13 @@
   .line.major { background: #d0d0d0; }
   .bar { position: absolute; border-radius: 3px; }
   .vname, .hname { position: relative; }
-  .x {
-    border: none; background: none; color: #bbb; cursor: pointer; font-size: 13px; line-height: 1;
-    padding: 2px 4px; font-family: inherit; writing-mode: horizontal-tb;
-  }
-  .x:hover { color: #d33; }
-  .vname .x { position: absolute; top: 3px; left: 50%; transform: translateX(-50%); }
-  .hname .x { flex: none; margin-left: -6px; }
+  .tool { border: 1px solid #d5d5d5; background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #555; font-family: inherit; }
+  .tool.on { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+  .tool.off { color: #bbb; cursor: default; }
+  body.picking .vname, body.picking .hname, body.picking .bar { cursor: pointer; }
+  body.picking .vname:hover, body.picking .hname:hover { background: #f3f3f3; }
+  .vname.sel, .hname.sel { background: #fde2e2 !important; color: #a32d2d; text-decoration: line-through; }
+  .bar.sel { opacity: 0.25; }
   #btnRestore { border: 1px solid #d5d5d5; background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #555; }
   #btnRestore[hidden] { display: none; }
   .grip { position: absolute; z-index: 5; touch-action: none; }
@@ -90,7 +90,7 @@
   .grip.row { cursor: row-resize; }
 
   .vname {
-    flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 22px;
+    flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 6px;
     writing-mode: vertical-rl; font-size: 12px; line-height: 14px; white-space: nowrap; overflow: hidden;
   }
   .yrs { color: #888; font-size: 11px; }
@@ -121,6 +121,8 @@
     <div id="sugg"></div>
   </div>
   <button class="info" id="btnInfo" aria-label="使い方">i</button>
+  <button class="tool" id="btnPick">非表示</button>
+  <button class="tool off" id="btnOk">決定</button>
   <button id="btnRestore" hidden></button>
   <span id="fMsg" style="color:#a33"></span>
 </div>
@@ -329,7 +331,7 @@ function draw(keep) {
     let pos;
     if (mode === "v") {
       const c = el("vname");
-      c.appendChild(xButton(p));
+      pickable(c, p);
       c.style.width = COL_W + "px";
       c.style.height = HEAD_H + "px";
       c.title = p.name + "　" + lifeText(p);
@@ -343,7 +345,7 @@ function draw(keep) {
       };
     } else {
       const c = el("hname");
-      c.appendChild(xButton(p));
+      pickable(c, p);
       c.style.height = ROW_H + "px";
       c.title = p.name + "　" + lifeText(p);
       c.append(nm);
@@ -356,7 +358,9 @@ function draw(keep) {
       };
     }
     pos.px = px;
-    plot.appendChild(makeBar(p, pos));
+    const bar = makeBar(p, pos);
+    pickable(bar, p);
+    plot.appendChild(bar);
   });
 
   // 名前欄の境目
@@ -476,7 +480,7 @@ function applyFilter(keep) {
 
   const rb = document.getElementById("btnRestore");
   rb.hidden = hiddenNames.size === 0;
-  rb.textContent = "×で消した " + hiddenNames.size + "人を戻す";
+  rb.textContent = "非表示の " + hiddenNames.size + "人を戻す";
 
   document.getElementById("count").textContent =
     shown.length === people.length ? people.length + "人" : shown.length + "人 / " + people.length + "人";
@@ -591,7 +595,7 @@ document.addEventListener("pointerup", () => {
   document.body.style.userSelect = "";
 });
 
-// ===== ×ボタンで画面から消す =====
+// ===== 人物を画面から消す（非表示） =====
 // CSVは変えない。消した人はこのブラウザに覚えておく
 const HIDE_KEY = "timeline-hidden";
 let hiddenNames = new Set();
@@ -601,20 +605,49 @@ function saveHidden() {
   try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenNames])); } catch (e) {}
 }
 
-function xButton(p) {
-  const b = document.createElement("button");
-  b.className = "x";
-  b.textContent = "×";
-  b.title = p.name + " を画面から消す";
-  b.onclick = ev => {
-    ev.stopPropagation();
-    hiddenNames.add(p.name);
-    saveHidden();
+// 非表示ボタン → 名前（または棒）を押して選ぶ → 決定ボタンで消す
+let picking = false;
+const picked = new Set();
+
+function pickable(elm, p) {
+  if (picked.has(p.name)) elm.classList.add("sel");
+  elm.addEventListener("click", ev => {
+    if (!picking) return;
+    if (ev.target.closest(".grip")) return;
+    if (picked.has(p.name)) picked.delete(p.name); else picked.add(p.name);
     const box = document.getElementById("box");
-    applyFilter({ left: box.scrollLeft, top: box.scrollTop });
-  };
-  return b;
+    draw({ left: box.scrollLeft, top: box.scrollTop });
+    updatePickButtons();
+  });
 }
+
+function updatePickButtons() {
+  document.body.classList.toggle("picking", picking);
+  document.getElementById("btnPick").classList.toggle("on", picking);
+  document.getElementById("btnPick").textContent = picking ? "やめる" : "非表示";
+  const ok = document.getElementById("btnOk");
+  ok.classList.toggle("off", !picking);
+  ok.textContent = picking && picked.size ? "決定（" + picked.size + "人）" : "決定";
+}
+
+document.getElementById("btnPick").onclick = () => {
+  picking = !picking;
+  picked.clear();
+  updatePickButtons();
+  const box = document.getElementById("box");
+  if (shown.length) draw({ left: box.scrollLeft, top: box.scrollTop });
+};
+
+document.getElementById("btnOk").onclick = () => {
+  if (!picking) return;
+  picked.forEach(n => hiddenNames.add(n));
+  saveHidden();
+  picking = false;
+  picked.clear();
+  updatePickButtons();
+  const box = document.getElementById("box");
+  applyFilter({ left: box.scrollLeft, top: box.scrollTop });
+};
 
 document.getElementById("btnRestore").onclick = () => {
   hiddenNames.clear();
