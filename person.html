@@ -27,11 +27,14 @@
   header a { color: #666; text-decoration: none; font-size: 13px; }
   header a:hover { color: #1a1a1a; }
   .count { font-size: 12px; color: #888; }
-  .toggle { margin-left: auto; display: flex; border: 1px solid #d5d5d5; border-radius: 8px; overflow: hidden; }
+  .toggle { display: flex; border: 1px solid #d5d5d5; border-radius: 8px; overflow: hidden; }
   .toggle button {
     border: none; background: #fff; padding: 6px 16px; font-size: 13px; cursor: pointer; color: #555;
   }
   .toggle button.on { background: #1a1a1a; color: #fff; }
+  .ctrl { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #666; }
+  .ctrl label { display: flex; align-items: center; gap: 6px; }
+  .ctrl input[type=range] { width: 90px; }
   #box { flex: 1; overflow: auto; background: #ffffff; position: relative; }
   #err { padding: 8px 16px; color: #a33; font-size: 13px; background: #fff4f4; border-bottom: 1px solid #f0d0d0; white-space: pre-wrap; flex: none; }
   #err:empty { display: none; }
@@ -52,6 +55,7 @@
   }
   .yrs { color: #888; font-size: 11px; }
   .hname {
+    overflow: hidden;
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     padding: 0 10px; font-size: 12px; white-space: nowrap;
   }
@@ -64,6 +68,11 @@
   <a href="index.html">← タイトル</a>
   <h1>人物タイムライン</h1>
   <span class="count" id="count"></span>
+  <div class="ctrl" style="margin-left:auto">
+    <label>名前欄 <input type="range" id="zName" min="60" max="400" step="10"></label>
+    <label>年の幅 <input type="range" id="zYear" min="0.5" max="20" step="0.5"></label>
+    <label>人の幅 <input type="range" id="zPerson" min="6" max="60" step="1"></label>
+  </div>
   <div class="toggle">
     <button id="btnV">縦</button>
     <button id="btnH">横</button>
@@ -77,11 +86,12 @@
 // ===== 設定 =====
 const CSV_FILE = "people.csv";
 const FUZZY = 5;          // 「c」のときに前後何年ぼかすか
-const PX = 4;             // 1年あたりの長さ（ピクセル）
-const COL_W = 30;         // 縦表示：1人あたりの幅
-const HEAD_H = 170;       // 縦表示：名前欄の高さ
-const ROW_H = 24;         // 横表示：1人あたりの高さ
-const NAME_W = 200;       // 横表示：名前欄の幅
+// 下の5つは画面のスライダーで変えられる（初期値）
+let PX = 4;               // 1年あたりの長さ（ピクセル）
+let COL_W = 30;           // 縦表示：1人あたりの幅
+let HEAD_H = 170;         // 縦表示：名前欄の高さ
+let ROW_H = 24;           // 横表示：1人あたりの高さ
+let NAME_W = 200;         // 横表示：名前欄の幅
 const AXIS_W = 52;        // 縦表示：年目盛り欄の幅
 const AXIS_H = 24;        // 横表示：年目盛り欄の高さ
 const COLOR = "242,166,0";  // 棒の色（R,G,B）
@@ -181,7 +191,7 @@ function el(cls, text) {
 }
 
 // ===== 描画 =====
-function draw() {
+function draw(keep) {
   const box = document.getElementById("box");
   box.innerHTML = "";
   document.getElementById("btnV").classList.toggle("on", mode === "v");
@@ -246,19 +256,23 @@ function draw() {
       c.style.width = COL_W + "px";
       c.style.height = HEAD_H + "px";
       c.title = p.name + "　" + lifeText(p);
-      c.append(nm, yrs);
+      c.append(nm);
+      if (COL_W >= 28) c.append(yrs);   // せまいときは名前だけ
       hd.appendChild(c);
       pos = (bar, start, size) => {
-        bar.style.cssText += `left:${i * COL_W + 10}px;top:${start}px;width:10px;height:${size}px`;
+        const bw = Math.max(3, Math.min(16, Math.round(COL_W / 3)));
+        bar.style.cssText += `left:${i * COL_W + (COL_W - bw) / 2}px;top:${start}px;width:${bw}px;height:${size}px`;
       };
     } else {
       const c = el("hname");
       c.style.height = ROW_H + "px";
       c.title = p.name + "　" + lifeText(p);
-      c.append(nm, yrs);
+      c.append(nm);
+      if (NAME_W >= 170) c.append(yrs); // せまいときは名前だけ
       side.appendChild(c);
       pos = (bar, start, size) => {
-        bar.style.cssText += `top:${i * ROW_H + 7}px;left:${start}px;height:10px;width:${size}px`;
+        const bh = Math.max(3, Math.min(16, Math.round(ROW_H * 0.42)));
+        bar.style.cssText += `top:${i * ROW_H + (ROW_H - bh) / 2}px;left:${start}px;height:${bh}px;width:${size}px`;
       };
     }
     pos.px = px;
@@ -269,14 +283,48 @@ function draw() {
   bd.append(side, plot);
   box.append(hd, bd);
 
+  if (keep) {
+    // 拡大縮小のときは、見ていた場所を保つ
+    box.scrollLeft = keep.x * box.scrollWidth - box.clientWidth / 2;
+    box.scrollTop = keep.y * box.scrollHeight - box.clientHeight / 2;
+    return;
+  }
   // 初期表示は現在から
   if (mode === "v") { box.scrollTop = box.scrollHeight; box.scrollLeft = 0; }
   else { box.scrollTop = 0; box.scrollLeft = box.scrollWidth; }
 }
 
 // ===== 起動 =====
-document.getElementById("btnV").onclick = () => { mode = "v"; draw(); };
-document.getElementById("btnH").onclick = () => { mode = "h"; draw(); };
+document.getElementById("btnV").onclick = () => { mode = "v"; syncCtrl(); draw(); };
+document.getElementById("btnH").onclick = () => { mode = "h"; syncCtrl(); draw(); };
+
+const zName = document.getElementById("zName");
+const zYear = document.getElementById("zYear");
+const zPerson = document.getElementById("zPerson");
+
+// スライダーの位置を今の値に合わせる
+function syncCtrl() {
+  zName.value = mode === "v" ? HEAD_H : NAME_W;
+  zYear.value = PX;
+  zPerson.value = mode === "v" ? COL_W : ROW_H;
+}
+
+// スライダーを動かしたとき
+function zoom() {
+  const box = document.getElementById("box");
+  const keep = {
+    x: (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth,
+    y: (box.scrollTop + box.clientHeight / 2) / box.scrollHeight
+  };
+  if (mode === "v") { HEAD_H = +zName.value; COL_W = +zPerson.value; }
+  else { NAME_W = +zName.value; ROW_H = +zPerson.value; }
+  PX = +zYear.value;
+  if (people.length) draw(keep);
+}
+zName.oninput = zoom;
+zYear.oninput = zoom;
+zPerson.oninput = zoom;
+syncCtrl();
 
 fetch(CSV_FILE)
   .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
