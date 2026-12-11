@@ -25,9 +25,12 @@
   #err { padding: 8px 16px; color: #a33; font-size: 13px; background: #fff4f4; border-bottom: 1px solid #f0d0d0; white-space: pre-wrap; flex: none; }
   #err:empty { display: none; }
   #box { flex: 1; overflow: auto; background: #fff; }
+  footer { flex: none; padding: 6px 16px; font-size: 11px; color: #888; background: #fafafa; border-top: 1px solid #e5e5e5; }
+  footer a { color: #888; }
 
-  table { border-collapse: collapse; font-size: 13px; min-width: 100%; }
-  th, td { border: 1px solid #e3e3e3; padding: 6px 10px; text-align: left; white-space: nowrap; }
+  table { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: 100%; }
+  th, td { border-right: 1px solid #e3e3e3; border-bottom: 1px solid #e3e3e3; padding: 6px 10px; text-align: left; white-space: nowrap; }
+  th:first-child, td:first-child { border-left: 1px solid #e3e3e3; }
   th {
     position: sticky; top: 0; z-index: 2; background: #f3f3f1; font-weight: 600; color: #555;
   }
@@ -70,6 +73,11 @@
 
 <div id="err"></div>
 <div id="box"></div>
+
+<footer>
+  タグ「wiki由来」の出来事は、ウィキペディア日本語版の日付ごとのページ（例：<a href="https://ja.wikipedia.org/wiki/12%E6%9C%8811%E6%97%A5" target="_blank" rel="noopener">12月11日</a>）の「できごと」をもとに短くまとめたものです。
+  元の文章のライセンスは <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ja" target="_blank" rel="noopener">CC BY-SA 4.0</a> です。
+</footer>
 
 <div id="pop" hidden>
   <div class="card" role="dialog" aria-modal="true">
@@ -115,9 +123,10 @@ function showDate(raw) {
     if (!m) return part;
     const ds = m[3];
     let s;
-    if (ds.length === 8) s = ds.slice(0, 4) + "/" + ds.slice(4, 6) + "/" + ds.slice(6, 8);
-    else if (ds.length === 6) s = ds.slice(0, 4) + "/" + ds.slice(4, 6);
-    else s = ds;
+    // 年の頭の0は表示しない（0316 → 316）
+    if (ds.length === 8) s = (+ds.slice(0, 4)) + "/" + ds.slice(4, 6) + "/" + ds.slice(6, 8);
+    else if (ds.length === 6) s = (+ds.slice(0, 4)) + "/" + ds.slice(4, 6);
+    else s = String(+ds);
     return (m[1] ? "c" : "") + (m[2] ? "前" : "") + s;
   }).join("");
 }
