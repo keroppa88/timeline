@@ -35,6 +35,38 @@
   .ctrl { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #666; }
   .ctrl label { display: flex; align-items: center; gap: 6px; }
   .ctrl input[type=range] { width: 90px; }
+  .filters {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 16px; background: #fafafa; border-bottom: 1px solid #e5e5e5; flex: none; font-size: 12px; color: #666;
+  }
+  .filters input[type=text] {
+    height: 30px; border: 1px solid #d5d5d5; border-radius: 6px; padding: 0 8px; font-size: 13px; font-family: inherit;
+  }
+  .ao { display: flex; border: 1px solid #d5d5d5; border-radius: 6px; overflow: hidden; }
+  .ao button { border: none; background: #fff; padding: 5px 10px; font-size: 12px; cursor: pointer; color: #555; }
+  .ao button.on { background: #1a1a1a; color: #fff; }
+  .info {
+    width: 24px; height: 24px; border-radius: 50%; border: 1px solid #999; background: #fff;
+    color: #555; font: italic 600 13px Georgia, serif; cursor: pointer; padding: 0;
+  }
+  .info.on { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+  .tagwrap { position: relative; }
+  #sugg {
+    position: absolute; top: 34px; left: 0; z-index: 10; background: #fff; border: 1px solid #d5d5d5;
+    border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); min-width: 160px; max-height: 240px; overflow: auto;
+  }
+  #sugg:empty { display: none; }
+  #sugg div { padding: 6px 10px; font-size: 13px; cursor: pointer; color: #1a1a1a; }
+  #sugg div:hover, #sugg div.act { background: #f0f0f0; }
+  #help {
+    padding: 12px 16px; background: #fffdf5; border-bottom: 1px solid #eee2bf; font-size: 13px; line-height: 1.7; flex: none;
+  }
+  #help[hidden] { display: none; }
+  #help h2 { font-size: 13px; margin: 6px 0 2px; }
+  #help table { border-collapse: collapse; margin: 2px 0 6px; }
+  #help td { padding: 1px 14px 1px 0; vertical-align: top; }
+  #help code { background: #f2efe4; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  #empty { padding: 24px; color: #888; font-size: 14px; }
   #box { flex: 1; overflow: auto; background: #ffffff; position: relative; }
   #err { padding: 8px 16px; color: #a33; font-size: 13px; background: #fff4f4; border-bottom: 1px solid #f0d0d0; white-space: pre-wrap; flex: none; }
   #err:empty { display: none; }
@@ -79,6 +111,41 @@
   </div>
 </header>
 
+<div class="filters">
+  <label>生存時期 <input type="text" id="fPeriod" placeholder="1920年代" style="width:120px"></label>
+  <label>名前・タグ</label>
+  <div class="tagwrap">
+    <input type="text" id="fTag" placeholder="経済学 アメリカ" style="width:220px" autocomplete="off">
+    <div id="sugg"></div>
+  </div>
+  <div class="ao">
+    <button id="btnAnd" class="on">and</button>
+    <button id="btnOr">or</button>
+  </div>
+  <button class="info" id="btnInfo" aria-label="使い方">i</button>
+  <span id="fMsg" style="color:#a33"></span>
+</div>
+
+<div id="help" hidden>
+  <h2>生存時期</h2>
+  入力した期間に、少しでも生きていた人を表示します。
+  <table>
+    <tr><td><code>1920年代</code></td><td>1920〜1929年</td></tr>
+    <tr><td><code>1920</code></td><td>1920年</td></tr>
+    <tr><td><code>19世紀</code></td><td>1801〜1900年</td></tr>
+    <tr><td><code>前5世紀</code></td><td>紀元前500〜401年</td></tr>
+    <tr><td><code>1900-1950</code></td><td>1900〜1950年</td></tr>
+    <tr><td>空欄</td><td>全員</td></tr>
+  </table>
+  生没年があいまいな人（<code>c1920</code> など）は、ぼかした範囲まで含めて判定します。
+  <h2>名前・タグ</h2>
+  言葉はスペースかカンマで区切ります。名前とタグの両方から、言葉の一部が合う人を探します。<br>
+  <b>and</b>：すべての言葉に当てはまる人　／　<b>or</b>：どれかの言葉に当てはまる人<br>
+  入力中に出る候補を押すと、そのタグが入ります。
+  <h2>両方入力したとき</h2>
+  生存時期と名前・タグの両方に当てはまる人を表示します。
+</div>
+
 <div id="err"></div>
 <div id="box"></div>
 
@@ -97,7 +164,8 @@ const AXIS_H = 24;        // 横表示：年目盛り欄の高さ
 const COLOR = "242,166,0";  // 棒の色（R,G,B）
 const NOW = new Date().getFullYear();
 
-let people = [];
+let people = [];   // CSVの全員
+let shown = [];    // 絞り込み後に表示する人
 let mode = "v";
 
 // ===== 年の読み取り =====
@@ -158,7 +226,7 @@ function lifeText(p) {
 
 // ===== 目盛りの範囲 =====
 function range() {
-  const minY = Math.min(...people.map(p => p.birth.lo));
+  const minY = Math.min(...shown.map(p => p.birth.lo));
   const span = NOW - minY;
   const step = span > 1500 ? 100 : 50;
   const start = Math.floor(minY / step) * step - step / 2;
@@ -208,13 +276,13 @@ function draw(keep) {
     corner.style.width = AXIS_W + "px";
     side.style.width = AXIS_W + "px";
     side.style.height = L + "px";
-    plot.style.width = people.length * COL_W + "px";
+    plot.style.width = shown.length * COL_W + "px";
     plot.style.height = L + "px";
   } else {
     corner.style.width = NAME_W + "px";
     side.style.width = NAME_W + "px";
     plot.style.width = L + "px";
-    plot.style.height = people.length * ROW_H + "px";
+    plot.style.height = shown.length * ROW_H + "px";
   }
   hd.appendChild(corner);
 
@@ -243,7 +311,7 @@ function draw(keep) {
   }
 
   // 人物
-  people.forEach((p, i) => {
+  shown.forEach((p, i) => {
     const yrs = document.createElement("span");
     yrs.className = "yrs";
     yrs.textContent = lifeText(p);
@@ -294,9 +362,133 @@ function draw(keep) {
   else { box.scrollTop = 0; box.scrollLeft = box.scrollWidth; }
 }
 
+// ===== 絞り込み =====
+let andMode = true;
+
+// 生存時期の入力 → { from, to }。空欄は null、書き方の間違いは undefined
+function parsePeriod(text) {
+  const t = text.normalize("NFKC").replace(/\s/g, "");
+  if (t === "") return null;
+  let m;
+  if ((m = t.match(/^(前)?(\d+)世紀$/))) {
+    const n = +m[2];
+    return m[1] ? { from: -n * 100, to: -((n - 1) * 100 + 1) }
+                : { from: (n - 1) * 100 + 1, to: n * 100 };
+  }
+  if ((m = t.match(/^(前|-)?(\d+)年代$/))) {
+    const d = +m[2];
+    return m[1] ? { from: -(d + 9), to: -d } : { from: d, to: d + 9 };
+  }
+  if ((m = t.match(/^(前)?(-?\d+)[-~〜](前)?(-?\d+)$/))) {
+    let a = +m[2], b = +m[4];
+    if (m[1]) a = -a;
+    if (m[3]) b = -b;
+    return { from: Math.min(a, b), to: Math.max(a, b) };
+  }
+  if ((m = t.match(/^(前)?(-?\d+)年?$/))) {
+    const y = m[1] ? -m[2] : +m[2];
+    return { from: y, to: y };
+  }
+  return undefined;
+}
+
+// 名前・タグの入力 → 言葉の一覧
+function splitWords(text) {
+  return text.normalize("NFKC").toLowerCase().split(/[\s,、]+/).filter(w => w !== "");
+}
+
+function applyFilter(keepScroll) {
+  const period = parsePeriod(document.getElementById("fPeriod").value);
+  const words = splitWords(document.getElementById("fTag").value);
+  document.getElementById("fMsg").textContent = period === undefined ? "生存時期の書き方が違います（i を参照）" : "";
+
+  shown = people.filter(p => {
+    if (period) {
+      if (p.death.hi < period.from || p.birth.lo > period.to) return false;
+    }
+    if (words.length) {
+      const hay = [p.name, ...p.tags].map(s => s.normalize("NFKC").toLowerCase());
+      const hit = w => hay.some(h => h.includes(w));
+      if (andMode ? !words.every(hit) : !words.some(hit)) return false;
+    }
+    return true;
+  });
+
+  document.getElementById("count").textContent =
+    shown.length === people.length ? people.length + "人" : shown.length + "人 / " + people.length + "人";
+
+  if (shown.length) {
+    draw();
+  } else {
+    document.getElementById("btnV").classList.toggle("on", mode === "v");
+    document.getElementById("btnH").classList.toggle("on", mode === "h");
+    const box = document.getElementById("box");
+    box.innerHTML = "";
+    const e = el(null, "当てはまる人がいません。");
+    e.id = "empty";
+    box.appendChild(e);
+  }
+}
+
+// タグの候補
+function allTags() {
+  const set = new Set();
+  people.forEach(p => p.tags.forEach(t => set.add(t)));
+  return [...set].sort();
+}
+function showSugg() {
+  const input = document.getElementById("fTag");
+  const box = document.getElementById("sugg");
+  box.innerHTML = "";
+  const v = input.value;
+  const last = v.split(/[\s,、]+/).pop().normalize("NFKC").toLowerCase();
+  const used = splitWords(v);
+  const list = allTags().filter(t => {
+    const n = t.normalize("NFKC").toLowerCase();
+    return n.includes(last) && !used.slice(0, -1).includes(n) && n !== last;
+  }).slice(0, 10);
+  if (document.activeElement !== input) return;
+  list.forEach(t => {
+    const d = el(null, t);
+    d.onmousedown = ev => {
+      ev.preventDefault();
+      const parts = v.split(/([\s,、]+)/);
+      parts[parts.length - 1] = t;
+      input.value = parts.join("") + " ";
+      box.innerHTML = "";
+      applyFilter();
+      showSugg();
+    };
+    box.appendChild(d);
+  });
+}
+
+document.getElementById("fPeriod").oninput = () => applyFilter();
+const fTag = document.getElementById("fTag");
+fTag.oninput = () => { applyFilter(); showSugg(); };
+fTag.onfocus = showSugg;
+fTag.onblur = () => { document.getElementById("sugg").innerHTML = ""; };
+document.getElementById("btnAnd").onclick = () => {
+  andMode = true;
+  document.getElementById("btnAnd").classList.add("on");
+  document.getElementById("btnOr").classList.remove("on");
+  applyFilter();
+};
+document.getElementById("btnOr").onclick = () => {
+  andMode = false;
+  document.getElementById("btnOr").classList.add("on");
+  document.getElementById("btnAnd").classList.remove("on");
+  applyFilter();
+};
+document.getElementById("btnInfo").onclick = () => {
+  const h = document.getElementById("help");
+  h.hidden = !h.hidden;
+  document.getElementById("btnInfo").classList.toggle("on", !h.hidden);
+};
+
 // ===== 起動 =====
-document.getElementById("btnV").onclick = () => { mode = "v"; syncCtrl(); draw(); };
-document.getElementById("btnH").onclick = () => { mode = "h"; syncCtrl(); draw(); };
+document.getElementById("btnV").onclick = () => { mode = "v"; syncCtrl(); applyFilter(); };
+document.getElementById("btnH").onclick = () => { mode = "h"; syncCtrl(); applyFilter(); };
 
 const zName = document.getElementById("zName");
 const zYear = document.getElementById("zYear");
@@ -319,7 +511,7 @@ function zoom() {
   if (mode === "v") { HEAD_H = +zName.value; COL_W = +zPerson.value; }
   else { NAME_W = +zName.value; ROW_H = +zPerson.value; }
   PX = +zYear.value;
-  if (people.length) draw(keep);
+  if (shown.length) draw(keep);
 }
 zName.oninput = zoom;
 zYear.oninput = zoom;
@@ -331,8 +523,7 @@ fetch(CSV_FILE)
   .then(text => {
     const { list, errors } = parseCsv(text);
     people = list;
-    document.getElementById("count").textContent = people.length + "人";
-    draw();
+    applyFilter();
     if (errors.length) {
       document.getElementById("err").textContent = "読み取れなかった行があります：\n" + errors.join("\n");
     }
