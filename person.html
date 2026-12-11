@@ -32,9 +32,6 @@
     border: none; background: #fff; padding: 6px 16px; font-size: 13px; cursor: pointer; color: #555;
   }
   .toggle button.on { background: #1a1a1a; color: #fff; }
-  .ctrl { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #666; }
-  .ctrl label { display: flex; align-items: center; gap: 6px; }
-  .ctrl input[type=range] { width: 90px; }
   .filters {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 8px 16px; background: #fafafa; border-bottom: 1px solid #e5e5e5; flex: none; font-size: 12px; color: #666;
@@ -77,6 +74,11 @@
   .line { position: absolute; background: #eeeeee; }
   .line.major { background: #d0d0d0; }
   .bar { position: absolute; border-radius: 3px; }
+  .vname, .hname { position: relative; }
+  .grip { position: absolute; z-index: 5; touch-action: none; }
+  .grip:hover, .grip.drag { background: rgba(37,125,224,0.35); }
+  .grip.col { cursor: col-resize; }
+  .grip.row { cursor: row-resize; }
 
   .vname {
     flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 6px;
@@ -97,12 +99,7 @@
   <a href="index.html">← タイトル</a>
   <h1>人物タイムライン</h1>
   <span class="count" id="count"></span>
-  <div class="ctrl" style="margin-left:auto">
-    <label>名前欄 <input type="range" id="zName" min="60" max="400" step="10"></label>
-    <label>年の幅 <input type="range" id="zYear" min="0.5" max="20" step="0.5"></label>
-    <label>人の幅 <input type="range" id="zPerson" min="6" max="60" step="1"></label>
-  </div>
-  <div class="toggle">
+  <div class="toggle" style="margin-left:auto">
     <button id="btnV">縦</button>
     <button id="btnH">横</button>
   </div>
@@ -301,9 +298,11 @@ function draw(keep) {
       if (mode === "v") {
         t.style.cssText = `left:6px;top:${px(y) - 8}px`;
         side.appendChild(t);
+        if (y > start) side.appendChild(grip("row", `left:0;right:0;top:${px(y) - 3}px;height:6px`, { kind: "year", len: y - start }));
       } else {
         t.style.cssText = `top:5px;left:${px(y) - 14}px`;
         scale.appendChild(t);
+        if (y > start) scale.appendChild(grip("col", `top:0;bottom:0;left:${px(y) - 3}px;width:6px`, { kind: "year", len: y - start }));
       }
     }
   }
@@ -324,6 +323,7 @@ function draw(keep) {
       c.title = p.name + "　" + lifeText(p);
       c.append(nm);
       if (COL_W >= 28) c.append(yrs);   // せまいときは名前だけ
+      c.appendChild(grip("col", "right:0;top:0;bottom:0;width:5px", { kind: "person", i }));
       hd.appendChild(c);
       pos = (bar, start, size) => {
         const bw = Math.max(3, Math.min(16, Math.round(COL_W / 3)));
@@ -335,6 +335,7 @@ function draw(keep) {
       c.title = p.name + "　" + lifeText(p);
       c.append(nm);
       if (NAME_W >= 170) c.append(yrs); // せまいときは名前だけ
+      c.appendChild(grip("row", "left:0;right:0;bottom:0;height:5px", { kind: "person", i }));
       side.appendChild(c);
       pos = (bar, start, size) => {
         const bh = Math.max(3, Math.min(16, Math.round(ROW_H * 0.42)));
@@ -345,14 +346,19 @@ function draw(keep) {
     plot.appendChild(makeBar(p, pos));
   });
 
+  // 名前欄の境目
+  if (mode === "v") hd.appendChild(grip("row", "left:0;right:0;bottom:-3px;height:6px", { kind: "name" }));
+  else side.appendChild(grip("col", "top:0;bottom:0;right:-3px;width:6px", { kind: "name" }));
+  if (mode === "h") corner.appendChild(grip("col", "top:0;bottom:0;right:-3px;width:6px", { kind: "name" }));
+
   if (mode === "h") hd.appendChild(scale);
   bd.append(side, plot);
   box.append(hd, bd);
 
   if (keep) {
-    // 拡大縮小のときは、見ていた場所を保つ
-    box.scrollLeft = keep.x * box.scrollWidth - box.clientWidth / 2;
-    box.scrollTop = keep.y * box.scrollHeight - box.clientHeight / 2;
+    // 境目を動かしている間は、スクロール位置をそのままにする
+    box.scrollLeft = keep.left;
+    box.scrollTop = keep.top;
     return;
   }
   // 初期表示は現在から
@@ -513,37 +519,66 @@ document.getElementById("btnInfo").onclick = () => {
   document.getElementById("btnInfo").classList.toggle("on", !h.hidden);
 };
 
-// ===== 起動 =====
-document.getElementById("btnV").onclick = () => { mode = "v"; syncCtrl(); applyFilter(); };
-document.getElementById("btnH").onclick = () => { mode = "h"; syncCtrl(); applyFilter(); };
+// ===== 境目をドラッグして大きさを変える（エクセル風） =====
+// name：名前欄　person：1人あたりの幅　year：1年あたりの長さ
+let dragging = null;
 
-const zName = document.getElementById("zName");
-const zYear = document.getElementById("zYear");
-const zPerson = document.getElementById("zPerson");
-
-// スライダーの位置を今の値に合わせる
-function syncCtrl() {
-  zName.value = mode === "v" ? HEAD_H : NAME_W;
-  zYear.value = PX;
-  zPerson.value = mode === "v" ? COL_W : ROW_H;
-}
-
-// スライダーを動かしたとき
-function zoom() {
-  const box = document.getElementById("box");
-  const keep = {
-    x: (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth,
-    y: (box.scrollTop + box.clientHeight / 2) / box.scrollHeight
+function grip(dir, css, info) {
+  const g = el("grip " + dir);
+  g.style.cssText = css;
+  g.title = { name: "ドラッグで名前欄の大きさを変える", person: "ドラッグで人の幅を変える", year: "ドラッグで年の幅を変える" }[info.kind];
+  g.onpointerdown = ev => {
+    ev.preventDefault();
+    const v0 = info.kind === "name" ? (mode === "v" ? HEAD_H : NAME_W)
+             : info.kind === "person" ? (mode === "v" ? COL_W : ROW_H)
+             : PX;
+    dragging = { ...info, v0, x: ev.clientX, y: ev.clientY };
+    document.body.style.cursor = dir === "col" ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
   };
-  if (mode === "v") { HEAD_H = +zName.value; COL_W = +zPerson.value; }
-  else { NAME_W = +zName.value; ROW_H = +zPerson.value; }
-  PX = +zYear.value;
-  if (shown.length) draw(keep);
+  return g;
 }
-zName.oninput = zoom;
-zYear.oninput = zoom;
-zPerson.oninput = zoom;
-syncCtrl();
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+let pending = false;
+
+document.addEventListener("pointermove", ev => {
+  if (!dragging) return;
+  const dx = ev.clientX - dragging.x, dy = ev.clientY - dragging.y;
+  const g = dragging;
+  if (g.kind === "name") {
+    if (mode === "v") HEAD_H = clamp(g.v0 + dy, 40, 500);
+    else NAME_W = clamp(g.v0 + dx, 40, 500);
+  } else if (g.kind === "person") {
+    // つかんだ境目がマウスについてくるように、前にいる人数で割る
+    if (mode === "v") COL_W = clamp(g.v0 + dx / (g.i + 1), 4, 120);
+    else ROW_H = clamp(g.v0 + dy / (g.i + 1), 4, 120);
+  } else {
+    const d = mode === "v" ? dy : dx;
+    PX = clamp(g.v0 * (g.len * g.v0 + d) / (g.len * g.v0), 0.2, 40);
+  }
+  if (!pending) {
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      const box = document.getElementById("box");
+      draw({ left: box.scrollLeft, top: box.scrollTop });
+    });
+  }
+});
+
+document.addEventListener("pointerup", () => {
+  if (!dragging) return;
+  dragging = null;
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+});
+
+// ===== 起動 =====
+document.getElementById("btnV").onclick = () => { mode = "v"; applyFilter(); };
+document.getElementById("btnH").onclick = () => { mode = "h"; applyFilter(); };
+
+
 
 fetch(CSV_FILE)
   .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
