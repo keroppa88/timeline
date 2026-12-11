@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人物タイムライン</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+    background: #f7f7f5;
+    color: #1a1a1a;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    background: #ffffff;
+    border-bottom: 1px solid #e5e5e5;
+    flex: none;
+  }
+  header h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  header a { color: #666; text-decoration: none; font-size: 13px; }
+  header a:hover { color: #1a1a1a; }
+  .count { font-size: 12px; color: #888; }
+  .toggle { margin-left: auto; display: flex; border: 1px solid #d5d5d5; border-radius: 8px; overflow: hidden; }
+  .toggle button {
+    border: none; background: #fff; padding: 6px 16px; font-size: 13px; cursor: pointer; color: #555;
+  }
+  .toggle button.on { background: #1a1a1a; color: #fff; }
+  #box { flex: 1; overflow: auto; background: #ffffff; position: relative; }
+  #err { padding: 8px 16px; color: #a33; font-size: 13px; background: #fff4f4; border-bottom: 1px solid #f0d0d0; white-space: pre-wrap; flex: none; }
+  #err:empty { display: none; }
+
+  .hd { position: sticky; top: 0; z-index: 3; display: flex; width: max-content; background: #fff; border-bottom: 1px solid #c8c8c8; }
+  .bd { display: flex; width: max-content; }
+  .corner { position: sticky; left: 0; z-index: 4; flex: none; background: #fff; }
+  .side { position: sticky; left: 0; z-index: 2; flex: none; background: #fff; border-right: 1px solid #e5e5e5; }
+  .plot { position: relative; flex: none; }
+  .tick { position: absolute; font-size: 11px; color: #777; white-space: nowrap; }
+  .line { position: absolute; background: #eeeeee; }
+  .line.major { background: #d0d0d0; }
+  .bar { position: absolute; border-radius: 3px; }
+
+  .vname {
+    flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 6px;
+    writing-mode: vertical-rl; font-size: 12px; line-height: 14px; white-space: nowrap; overflow: hidden;
+  }
+  .yrs { color: #888; font-size: 11px; }
+  .hname {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 0 10px; font-size: 12px; white-space: nowrap;
+  }
+  .hname span:first-child { overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="index.html">← タイトル</a>
+  <h1>人物タイムライン</h1>
+  <span class="count" id="count"></span>
+  <div class="toggle">
+    <button id="btnV">縦</button>
+    <button id="btnH">横</button>
+  </div>
+</header>
+
+<div id="err"></div>
+<div id="box"></div>
+
+<script>
+// ===== 設定 =====
+const CSV_FILE = "people.csv";
+const FUZZY = 5;          // 「c」のときに前後何年ぼかすか
+const PX = 4;             // 1年あたりの長さ（ピクセル）
+const COL_W = 30;         // 縦表示：1人あたりの幅
+const HEAD_H = 170;       // 縦表示：名前欄の高さ
+const ROW_H = 24;         // 横表示：1人あたりの高さ
+const NAME_W = 200;       // 横表示：名前欄の幅
+const AXIS_W = 52;        // 縦表示：年目盛り欄の幅
+const AXIS_H = 24;        // 横表示：年目盛り欄の高さ
+const COLOR = "242,166,0";  // 棒の色（R,G,B）
+const NOW = new Date().getFullYear();
+
+let people = [];
+let mode = "v";
+
+// ===== 年の読み取り =====
+// 例： "1920" "c1920" "1920/1923" "c1910/c1930" "-551" "c-470"
+// 結果： { lo: ぼかし開始, hi: ぼかし終了, mid: 中央値, text: 表示用 }
+function parseYear(text) {
+  text = (text || "").trim();
+  if (text === "") return null;
+  const parts = text.split("/").map(s => s.trim());
+  const los = [], his = [], centers = [];
+  for (const p of parts) {
+    const m = p.match(/^(c?)(-?\d+)$/i);
+    if (!m) return undefined; // 書き方の間違い
+    const y = parseInt(m[2], 10);
+    const f = m[1] ? FUZZY : 0;
+    los.push(y - f);
+    his.push(y + f);
+    centers.push(y);
+  }
+  return {
+    lo: Math.min(...los),
+    hi: Math.max(...his),
+    mid: (Math.min(...centers) + Math.max(...centers)) / 2,
+    text: text
+  };
+}
+
+// ===== CSVの読み取り =====
+function parseCsv(src) {
+  const lines = src.replace(/^﻿/, "").split(/\r?\n/);
+  const list = [], errors = [];
+  lines.slice(1).forEach((line, i) => {
+    if (line.trim() === "") return;
+    const cols = line.split(",").map(s => s.trim());
+    const name = cols[0];
+    const birth = parseYear(cols[1]);
+    let death = parseYear(cols[2]);
+    const tags = cols.slice(3).filter(s => s !== "");
+    if (!name || !birth || death === undefined) {
+      errors.push((i + 2) + "行目：" + line);
+      return;
+    }
+    const alive = death === null;
+    if (alive) death = { lo: NOW, hi: NOW, mid: NOW, text: "" };
+    list.push({ name, birth, death, alive, tags });
+  });
+  list.sort((a, b) => a.birth.mid - b.birth.mid);
+  return { list, errors };
+}
+
+// ===== 年の表示 =====
+function yearLabel(y) {
+  return y < 0 ? "前" + (-y) : String(y);
+}
+function lifeText(p) {
+  return p.birth.text + "〜" + (p.alive ? "" : p.death.text);
+}
+
+// ===== 目盛りの範囲 =====
+function range() {
+  const minY = Math.min(...people.map(p => p.birth.lo));
+  const span = NOW - minY;
+  const step = span > 1500 ? 100 : 50;
+  const start = Math.floor(minY / step) * step - step / 2;
+  const end = NOW + 10;
+  return { start, end, step };
+}
+
+// ===== 棒（ぼかし付き） =====
+function makeBar(p, pos) {
+  const a = p.birth.lo, b = p.birth.hi, c = p.death.lo, d = p.death.hi;
+  const len = Math.max(d - a, 1);
+  const s1 = ((Math.min(b, c) - a) / len * 100).toFixed(2);
+  const s2 = ((Math.max(c, Math.min(b, c)) - a) / len * 100).toFixed(2);
+  const dir = mode === "v" ? "to bottom" : "to right";
+  const faint = `rgba(${COLOR},0.12)`, solid = `rgb(${COLOR})`;
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  bar.style.background =
+    `linear-gradient(${dir}, ${b > a ? faint : solid} 0%, ${solid} ${s1}%, ${solid} ${s2}%, ${d > c ? faint : solid} 100%)`;
+  bar.title = p.name + "　" + lifeText(p) + (p.tags.length ? "\n" + p.tags.join("、") : "");
+  pos(bar, pos.px(a), len * PX);
+  return bar;
+}
+
+function el(cls, text) {
+  const e = document.createElement("div");
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// ===== 描画 =====
+function draw() {
+  const box = document.getElementById("box");
+  box.innerHTML = "";
+  document.getElementById("btnV").classList.toggle("on", mode === "v");
+  document.getElementById("btnH").classList.toggle("on", mode === "h");
+
+  const { start, end, step } = range();
+  const L = (end - start) * PX;
+  const px = y => (y - start) * PX;
+
+  const hd = el("hd"), bd = el("bd");
+  const corner = el("corner"), side = el("side"), plot = el("plot");
+
+  if (mode === "v") {
+    corner.style.width = AXIS_W + "px";
+    side.style.width = AXIS_W + "px";
+    side.style.height = L + "px";
+    plot.style.width = people.length * COL_W + "px";
+    plot.style.height = L + "px";
+  } else {
+    corner.style.width = NAME_W + "px";
+    side.style.width = NAME_W + "px";
+    plot.style.width = L + "px";
+    plot.style.height = people.length * ROW_H + "px";
+  }
+  hd.appendChild(corner);
+
+  // 年目盛り
+  const scale = el("plot");
+  if (mode === "h") { scale.style.width = L + "px"; scale.style.height = AXIS_H + "px"; }
+  for (let y = Math.ceil(start / (step / 2)) * (step / 2); y <= end; y += step / 2) {
+    const major = y % step === 0;
+    const ln = el("line" + (major ? " major" : ""));
+    if (mode === "v") {
+      ln.style.cssText = `left:0;right:0;top:${px(y)}px;height:1px`;
+    } else {
+      ln.style.cssText = `top:0;bottom:0;left:${px(y)}px;width:1px`;
+    }
+    plot.appendChild(ln);
+    if (major) {
+      const t = el("tick", yearLabel(y));
+      if (mode === "v") {
+        t.style.cssText = `left:6px;top:${px(y) - 8}px`;
+        side.appendChild(t);
+      } else {
+        t.style.cssText = `top:5px;left:${px(y) - 14}px`;
+        scale.appendChild(t);
+      }
+    }
+  }
+
+  // 人物
+  people.forEach((p, i) => {
+    const yrs = document.createElement("span");
+    yrs.className = "yrs";
+    yrs.textContent = lifeText(p);
+    const nm = document.createElement("span");
+    nm.textContent = p.name;
+
+    let pos;
+    if (mode === "v") {
+      const c = el("vname");
+      c.style.width = COL_W + "px";
+      c.style.height = HEAD_H + "px";
+      c.title = p.name + "　" + lifeText(p);
+      c.append(nm, yrs);
+      hd.appendChild(c);
+      pos = (bar, start, size) => {
+        bar.style.cssText += `left:${i * COL_W + 10}px;top:${start}px;width:10px;height:${size}px`;
+      };
+    } else {
+      const c = el("hname");
+      c.style.height = ROW_H + "px";
+      c.title = p.name + "　" + lifeText(p);
+      c.append(nm, yrs);
+      side.appendChild(c);
+      pos = (bar, start, size) => {
+        bar.style.cssText += `top:${i * ROW_H + 7}px;left:${start}px;height:10px;width:${size}px`;
+      };
+    }
+    pos.px = px;
+    plot.appendChild(makeBar(p, pos));
+  });
+
+  if (mode === "h") hd.appendChild(scale);
+  bd.append(side, plot);
+  box.append(hd, bd);
+
+  // 初期表示は現在から
+  if (mode === "v") { box.scrollTop = box.scrollHeight; box.scrollLeft = 0; }
+  else { box.scrollTop = 0; box.scrollLeft = box.scrollWidth; }
+}
+
+// ===== 起動 =====
+document.getElementById("btnV").onclick = () => { mode = "v"; draw(); };
+document.getElementById("btnH").onclick = () => { mode = "h"; draw(); };
+
+fetch(CSV_FILE)
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then(text => {
+    const { list, errors } = parseCsv(text);
+    people = list;
+    document.getElementById("count").textContent = people.length + "人";
+    draw();
+    if (errors.length) {
+      document.getElementById("err").textContent = "読み取れなかった行があります：\n" + errors.join("\n");
+    }
+  })
+  .catch(() => {
+    document.getElementById("err").textContent = CSV_FILE + " を読み込めませんでした。";
+  });
+</script>
+
+</body>
+</html>
