@@ -80,8 +80,10 @@
   .tool.off { color: #bbb; cursor: default; }
   body.picking .vname, body.picking .hname, body.picking .bar { cursor: pointer; }
   body.picking .vname:hover, body.picking .hname:hover { background: #f3f3f3; }
-  .vname.sel, .hname.sel { background: #fde2e2 !important; color: #a32d2d; text-decoration: line-through; }
-  .bar.sel { opacity: 0.25; }
+  body.pick-hide .vname.sel, body.pick-hide .hname.sel { background: #fde2e2 !important; color: #a32d2d; text-decoration: line-through; }
+  body.pick-hide .bar.sel { opacity: 0.25; }
+  body.pick-show .vname.sel, body.pick-show .hname.sel { background: #dff3e4 !important; color: #1d6b34; font-weight: 600; }
+  body.pick-show .bar.sel { outline: 2px solid #1d9e45; outline-offset: 1px; }
   #btnRestore { border: 1px solid #d5d5d5; background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #555; }
   #btnRestore[hidden] { display: none; }
   .grip { position: absolute; z-index: 5; touch-action: none; }
@@ -121,7 +123,8 @@
     <div id="sugg"></div>
   </div>
   <button class="info" id="btnInfo" aria-label="使い方">i</button>
-  <button class="tool" id="btnPick">非表示</button>
+  <button class="tool" id="btnShow">表示選択</button>
+  <button class="tool" id="btnPick">非表示選択</button>
   <button class="tool off" id="btnOk">決定</button>
   <button id="btnRestore" hidden></button>
   <span id="fMsg" style="color:#a33"></span>
@@ -605,44 +608,60 @@ function saveHidden() {
   try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenNames])); } catch (e) {}
 }
 
-// 非表示ボタン → 名前（または棒）を押して選ぶ → 決定ボタンで消す
-let picking = false;
+// 表示選択：残す人を選ぶ → 決定で、選ばなかった人を消す
+// 非表示選択：消す人を選ぶ → 決定で、選んだ人を消す
+// 同じボタンをもう一度押すと、何もせずにやめる
+let pickMode = null;   // null / "show" / "hide"
 const picked = new Set();
 
 function pickable(elm, p) {
   if (picked.has(p.name)) elm.classList.add("sel");
   elm.addEventListener("click", ev => {
-    if (!picking) return;
+    if (!pickMode) return;
     if (ev.target.closest(".grip")) return;
     if (picked.has(p.name)) picked.delete(p.name); else picked.add(p.name);
-    const box = document.getElementById("box");
-    draw({ left: box.scrollLeft, top: box.scrollTop });
+    redrawKeep();
     updatePickButtons();
   });
 }
 
-function updatePickButtons() {
-  document.body.classList.toggle("picking", picking);
-  document.getElementById("btnPick").classList.toggle("on", picking);
-  document.getElementById("btnPick").textContent = picking ? "やめる" : "非表示";
-  const ok = document.getElementById("btnOk");
-  ok.classList.toggle("off", !picking);
-  ok.textContent = picking && picked.size ? "決定（" + picked.size + "人）" : "決定";
-}
-
-document.getElementById("btnPick").onclick = () => {
-  picking = !picking;
-  picked.clear();
-  updatePickButtons();
+function redrawKeep() {
   const box = document.getElementById("box");
   if (shown.length) draw({ left: box.scrollLeft, top: box.scrollTop });
-};
+}
+
+function updatePickButtons() {
+  document.body.classList.toggle("picking", !!pickMode);
+  document.body.classList.toggle("pick-show", pickMode === "show");
+  document.body.classList.toggle("pick-hide", pickMode === "hide");
+  const bs = document.getElementById("btnShow"), bh = document.getElementById("btnPick");
+  bs.classList.toggle("on", pickMode === "show");
+  bh.classList.toggle("on", pickMode === "hide");
+  bs.textContent = pickMode === "show" ? "やめる" : "表示選択";
+  bh.textContent = pickMode === "hide" ? "やめる" : "非表示選択";
+  const ok = document.getElementById("btnOk");
+  ok.classList.toggle("off", !pickMode);
+  ok.textContent = pickMode && picked.size ? "決定（" + picked.size + "人）" : "決定";
+}
+
+function startPick(m) {
+  pickMode = pickMode === m ? null : m;
+  picked.clear();
+  updatePickButtons();
+  redrawKeep();
+}
+document.getElementById("btnShow").onclick = () => startPick("show");
+document.getElementById("btnPick").onclick = () => startPick("hide");
 
 document.getElementById("btnOk").onclick = () => {
-  if (!picking) return;
-  picked.forEach(n => hiddenNames.add(n));
+  if (!pickMode) return;
+  if (pickMode === "hide") {
+    picked.forEach(n => hiddenNames.add(n));
+  } else if (picked.size) {
+    shown.forEach(p => { if (!picked.has(p.name)) hiddenNames.add(p.name); });
+  }
   saveHidden();
-  picking = false;
+  pickMode = null;
   picked.clear();
   updatePickButtons();
   const box = document.getElementById("box");
