@@ -75,13 +75,22 @@
   .line.major { background: #d0d0d0; }
   .bar { position: absolute; border-radius: 3px; }
   .vname, .hname { position: relative; }
+  .x {
+    border: none; background: none; color: #bbb; cursor: pointer; font-size: 13px; line-height: 1;
+    padding: 2px 4px; font-family: inherit; writing-mode: horizontal-tb;
+  }
+  .x:hover { color: #d33; }
+  .vname .x { position: absolute; top: 3px; left: 50%; transform: translateX(-50%); }
+  .hname .x { flex: none; margin-left: -6px; }
+  #btnRestore { border: 1px solid #d5d5d5; background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #555; }
+  #btnRestore[hidden] { display: none; }
   .grip { position: absolute; z-index: 5; touch-action: none; }
   .grip:hover, .grip.drag { background: rgba(37,125,224,0.35); }
   .grip.col { cursor: col-resize; }
   .grip.row { cursor: row-resize; }
 
   .vname {
-    flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 6px;
+    flex: none; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-top: 22px;
     writing-mode: vertical-rl; font-size: 12px; line-height: 14px; white-space: nowrap; overflow: hidden;
   }
   .yrs { color: #888; font-size: 11px; }
@@ -90,7 +99,7 @@
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     padding: 0 10px; font-size: 12px; white-space: nowrap;
   }
-  .hname span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .hname .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -112,6 +121,7 @@
     <div id="sugg"></div>
   </div>
   <button class="info" id="btnInfo" aria-label="使い方">i</button>
+  <button id="btnRestore" hidden></button>
   <span id="fMsg" style="color:#a33"></span>
 </div>
 
@@ -225,7 +235,7 @@ function range() {
   const span = NOW - minY;
   const step = span > 1500 ? 100 : 50;
   const start = Math.floor(minY / step) * step - step / 2;
-  const end = NOW + 10;
+  const end = Math.max(...shown.map(p => p.death.hi)) + 10;  // 表示している人の中でいちばん新しい年まで
   return { start, end, step };
 }
 
@@ -313,11 +323,13 @@ function draw(keep) {
     yrs.className = "yrs";
     yrs.textContent = lifeText(p);
     const nm = document.createElement("span");
+    nm.className = "nm";
     nm.textContent = p.name;
 
     let pos;
     if (mode === "v") {
       const c = el("vname");
+      c.appendChild(xButton(p));
       c.style.width = COL_W + "px";
       c.style.height = HEAD_H + "px";
       c.title = p.name + "　" + lifeText(p);
@@ -331,6 +343,7 @@ function draw(keep) {
       };
     } else {
       const c = el("hname");
+      c.appendChild(xButton(p));
       c.style.height = ROW_H + "px";
       c.title = p.name + "　" + lifeText(p);
       c.append(nm);
@@ -447,7 +460,7 @@ function parseQuery(tokens) {
   return f;
 }
 
-function applyFilter() {
+function applyFilter(keep) {
   const tokens = tokenize(document.getElementById("fQuery").value);
   let test = null;
   let msg = "";
@@ -459,13 +472,17 @@ function applyFilter() {
 
   // 書き方が途中のときは、前の表示のままにする
   if (msg && shown.length) return;
-  shown = test ? people.filter(test) : people.slice();
+  shown = (test ? people.filter(test) : people.slice()).filter(p => !hiddenNames.has(p.name));
+
+  const rb = document.getElementById("btnRestore");
+  rb.hidden = hiddenNames.size === 0;
+  rb.textContent = "×で消した " + hiddenNames.size + "人を戻す";
 
   document.getElementById("count").textContent =
     shown.length === people.length ? people.length + "人" : shown.length + "人 / " + people.length + "人";
 
   if (shown.length) {
-    draw();
+    draw(keep);
   } else {
     document.getElementById("btnV").classList.toggle("on", mode === "v");
     document.getElementById("btnH").classList.toggle("on", mode === "h");
@@ -573,6 +590,37 @@ document.addEventListener("pointerup", () => {
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
 });
+
+// ===== ×ボタンで画面から消す =====
+// CSVは変えない。消した人はこのブラウザに覚えておく
+const HIDE_KEY = "timeline-hidden";
+let hiddenNames = new Set();
+try { hiddenNames = new Set(JSON.parse(localStorage.getItem(HIDE_KEY) || "[]")); } catch (e) {}
+
+function saveHidden() {
+  try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenNames])); } catch (e) {}
+}
+
+function xButton(p) {
+  const b = document.createElement("button");
+  b.className = "x";
+  b.textContent = "×";
+  b.title = p.name + " を画面から消す";
+  b.onclick = ev => {
+    ev.stopPropagation();
+    hiddenNames.add(p.name);
+    saveHidden();
+    const box = document.getElementById("box");
+    applyFilter({ left: box.scrollLeft, top: box.scrollTop });
+  };
+  return b;
+}
+
+document.getElementById("btnRestore").onclick = () => {
+  hiddenNames.clear();
+  saveHidden();
+  applyFilter();
+};
 
 // ===== 起動 =====
 document.getElementById("btnV").onclick = () => { mode = "v"; applyFilter(); };
