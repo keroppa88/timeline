@@ -42,9 +42,6 @@
   .filters input[type=text] {
     height: 30px; border: 1px solid #d5d5d5; border-radius: 6px; padding: 0 8px; font-size: 13px; font-family: inherit;
   }
-  .ao { display: flex; border: 1px solid #d5d5d5; border-radius: 6px; overflow: hidden; }
-  .ao button { border: none; background: #fff; padding: 5px 10px; font-size: 12px; cursor: pointer; color: #555; }
-  .ao button.on { background: #1a1a1a; color: #fff; }
   .info {
     width: 24px; height: 24px; border-radius: 50%; border: 1px solid #999; background: #fff;
     color: #555; font: italic 600 13px Georgia, serif; cursor: pointer; padding: 0;
@@ -112,38 +109,39 @@
 </header>
 
 <div class="filters">
-  <label>生存時期 <input type="text" id="fPeriod" placeholder="1920年代" style="width:120px"></label>
-  <label>名前・タグ</label>
+  <label>絞り込み</label>
   <div class="tagwrap">
-    <input type="text" id="fTag" placeholder="経済学 アメリカ" style="width:220px" autocomplete="off">
+    <input type="text" id="fQuery" placeholder="1920年代 経済学 or 哲学" style="width:360px" autocomplete="off">
     <div id="sugg"></div>
-  </div>
-  <div class="ao">
-    <button id="btnAnd" class="on">and</button>
-    <button id="btnOr">or</button>
   </div>
   <button class="info" id="btnInfo" aria-label="使い方">i</button>
   <span id="fMsg" style="color:#a33"></span>
 </div>
 
 <div id="help" hidden>
-  <h2>生存時期</h2>
-  入力した期間に、少しでも生きていた人を表示します。
+  1つの欄に、年代・名前・タグをまとめて入力します。言葉はスペースかカンマで区切ります。
+  <h2>年代の書き方</h2>
+  入力した期間に、少しでも生きていた人が当てはまります。
   <table>
     <tr><td><code>1920年代</code></td><td>1920〜1929年</td></tr>
     <tr><td><code>1920</code></td><td>1920年</td></tr>
     <tr><td><code>19世紀</code></td><td>1801〜1900年</td></tr>
     <tr><td><code>前5世紀</code></td><td>紀元前500〜401年</td></tr>
     <tr><td><code>1900-1950</code></td><td>1900〜1950年</td></tr>
-    <tr><td>空欄</td><td>全員</td></tr>
   </table>
   生没年があいまいな人（<code>c1920</code> など）は、ぼかした範囲まで含めて判定します。
   <h2>名前・タグ</h2>
-  言葉はスペースかカンマで区切ります。名前とタグの両方から、言葉の一部が合う人を探します。<br>
-  <b>and</b>：すべての言葉に当てはまる人　／　<b>or</b>：どれかの言葉に当てはまる人<br>
+  年代の書き方に当てはまらない言葉は、名前とタグから探します。言葉の一部が合えば当てはまります。<br>
   入力中に出る候補を押すと、そのタグが入ります。
-  <h2>両方入力したとき</h2>
-  生存時期と名前・タグの両方に当てはまる人を表示します。
+  <h2>and と or</h2>
+  <table>
+    <tr><td><code>経済学 アメリカ</code></td><td>経済学 かつ アメリカ（何も書かないと and）</td></tr>
+    <tr><td><code>経済学 and アメリカ</code></td><td>上と同じ</td></tr>
+    <tr><td><code>経済学 or 哲学</code></td><td>経済学 または 哲学</td></tr>
+    <tr><td><code>1920年代 経済学 or 哲学</code></td><td>（1920年代 かつ 経済学）または 哲学</td></tr>
+    <tr><td><code>1920年代 (経済学 or 哲学)</code></td><td>1920年代 かつ（経済学 または 哲学）</td></tr>
+  </table>
+  and は or より先にまとまります。順番を変えたいときは ( ) でくくります。
 </div>
 
 <div id="err"></div>
@@ -363,12 +361,9 @@ function draw(keep) {
 }
 
 // ===== 絞り込み =====
-let andMode = true;
 
-// 生存時期の入力 → { from, to }。空欄は null、書き方の間違いは undefined
-function parsePeriod(text) {
-  const t = text.normalize("NFKC").replace(/\s/g, "");
-  if (t === "") return null;
+// 年代の言葉 → { from, to }。年代の書き方でなければ null
+function parsePeriod(t) {
   let m;
   if ((m = t.match(/^(前)?(\d+)世紀$/))) {
     const n = +m[2];
@@ -389,30 +384,76 @@ function parsePeriod(text) {
     const y = m[1] ? -m[2] : +m[2];
     return { from: y, to: y };
   }
-  return undefined;
+  return null;
 }
 
-// 名前・タグの入力 → 言葉の一覧
-function splitWords(text) {
-  return text.normalize("NFKC").toLowerCase().split(/[\s,、]+/).filter(w => w !== "");
+// 入力を言葉に分ける。( ) は1つの言葉として切り出す
+function tokenize(text) {
+  return text.normalize("NFKC").toLowerCase()
+    .replace(/[()]/g, " $& ")
+    .split(/[\s,、]+/).filter(w => w !== "");
 }
 
-function applyFilter(keepScroll) {
-  const period = parsePeriod(document.getElementById("fPeriod").value);
-  const words = splitWords(document.getElementById("fTag").value);
-  document.getElementById("fMsg").textContent = period === undefined ? "生存時期の書き方が違います（i を参照）" : "";
+// 1つの言葉 → その人が当てはまるかを調べる関数
+function termTest(t) {
+  const pr = parsePeriod(t);
+  if (pr) return p => !(p.death.hi < pr.from || p.birth.lo > pr.to);
+  return p => [p.name, ...p.tags].some(h => h.normalize("NFKC").toLowerCase().includes(t));
+}
 
-  shown = people.filter(p => {
-    if (period) {
-      if (p.death.hi < period.from || p.birth.lo > period.to) return false;
+// 言葉の並び → 当てはまるかを調べる関数
+// 式 = and の固まり (or and の固まり)*
+// and の固まり = 1つ (and? 1つ)*
+// 1つ = ( 式 ) | 言葉
+function parseQuery(tokens) {
+  let i = 0;
+  const peek = () => tokens[i];
+  function expr() {
+    let f = andExpr();
+    while (peek() === "or") {
+      i++;
+      const a = f, b = andExpr();
+      f = p => a(p) || b(p);
     }
-    if (words.length) {
-      const hay = [p.name, ...p.tags].map(s => s.normalize("NFKC").toLowerCase());
-      const hit = w => hay.some(h => h.includes(w));
-      if (andMode ? !words.every(hit) : !words.some(hit)) return false;
+    return f;
+  }
+  function andExpr() {
+    let f = unit();
+    while (peek() !== undefined && peek() !== "or" && peek() !== ")") {
+      if (peek() === "and") i++;
+      const a = f, b = unit();
+      f = p => a(p) && b(p);
     }
-    return true;
-  });
+    return f;
+  }
+  function unit() {
+    const t = tokens[i++];
+    if (t === undefined || t === "and" || t === "or" || t === ")") throw new Error("書き方");
+    if (t === "(") {
+      const f = expr();
+      if (tokens[i++] !== ")") throw new Error("かっこ");
+      return f;
+    }
+    return termTest(t);
+  }
+  const f = expr();
+  if (i < tokens.length) throw new Error("書き方");
+  return f;
+}
+
+function applyFilter() {
+  const tokens = tokenize(document.getElementById("fQuery").value);
+  let test = null;
+  let msg = "";
+  if (tokens.length) {
+    try { test = parseQuery(tokens); }
+    catch (e) { msg = "書き方が途中か、違っています（i を参照）"; }
+  }
+  document.getElementById("fMsg").textContent = msg;
+
+  // 書き方が途中のときは、前の表示のままにする
+  if (msg && shown.length) return;
+  shown = test ? people.filter(test) : people.slice();
 
   document.getElementById("count").textContent =
     shown.length === people.length ? people.length + "人" : shown.length + "人 / " + people.length + "人";
@@ -437,49 +478,35 @@ function allTags() {
   return [...set].sort();
 }
 function showSugg() {
-  const input = document.getElementById("fTag");
+  const input = document.getElementById("fQuery");
   const box = document.getElementById("sugg");
   box.innerHTML = "";
+  if (document.activeElement !== input) return;
   const v = input.value;
-  const last = v.split(/[\s,、]+/).pop().normalize("NFKC").toLowerCase();
-  const used = splitWords(v);
+  const last = v.split(/[\s,、()]+/).pop().normalize("NFKC").toLowerCase();
+  if (last === "" || last === "and" || last === "or") return;
   const list = allTags().filter(t => {
     const n = t.normalize("NFKC").toLowerCase();
-    return n.includes(last) && !used.slice(0, -1).includes(n) && n !== last;
+    return n.includes(last) && n !== last;
   }).slice(0, 10);
-  if (document.activeElement !== input) return;
   list.forEach(t => {
     const d = el(null, t);
     d.onmousedown = ev => {
       ev.preventDefault();
-      const parts = v.split(/([\s,、]+)/);
+      const parts = v.split(/([\s,、()]+)/);
       parts[parts.length - 1] = t;
       input.value = parts.join("") + " ";
       box.innerHTML = "";
       applyFilter();
-      showSugg();
     };
     box.appendChild(d);
   });
 }
 
-document.getElementById("fPeriod").oninput = () => applyFilter();
-const fTag = document.getElementById("fTag");
-fTag.oninput = () => { applyFilter(); showSugg(); };
-fTag.onfocus = showSugg;
-fTag.onblur = () => { document.getElementById("sugg").innerHTML = ""; };
-document.getElementById("btnAnd").onclick = () => {
-  andMode = true;
-  document.getElementById("btnAnd").classList.add("on");
-  document.getElementById("btnOr").classList.remove("on");
-  applyFilter();
-};
-document.getElementById("btnOr").onclick = () => {
-  andMode = false;
-  document.getElementById("btnOr").classList.add("on");
-  document.getElementById("btnAnd").classList.remove("on");
-  applyFilter();
-};
+const fQuery = document.getElementById("fQuery");
+fQuery.oninput = () => { applyFilter(); showSugg(); };
+fQuery.onfocus = showSugg;
+fQuery.onblur = () => { document.getElementById("sugg").innerHTML = ""; };
 document.getElementById("btnInfo").onclick = () => {
   const h = document.getElementById("help");
   h.hidden = !h.hidden;
