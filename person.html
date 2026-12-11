@@ -613,13 +613,24 @@ function saveHidden() {
 // 同じボタンをもう一度押すと、何もせずにやめる
 let pickMode = null;   // null / "show" / "hide"
 const picked = new Set();
+let anchor = null;     // シフト＋クリックの起点（前に押した人の位置）
 
 function pickable(elm, p) {
   if (picked.has(p.name)) elm.classList.add("sel");
+  // シフトを押しながらだと文字が選択されてしまうのを防ぐ
+  elm.addEventListener("mousedown", ev => { if (pickMode && ev.shiftKey) ev.preventDefault(); });
   elm.addEventListener("click", ev => {
     if (!pickMode) return;
     if (ev.target.closest(".grip")) return;
-    if (picked.has(p.name)) picked.delete(p.name); else picked.add(p.name);
+    const idx = shown.indexOf(p);
+    if (ev.shiftKey && anchor !== null) {
+      // エクセルのように、前に押した人から今押した人までをまとめて選ぶ
+      const a = Math.min(anchor, idx), b = Math.max(anchor, idx);
+      for (let k = a; k <= b; k++) picked.add(shown[k].name);
+    } else {
+      if (picked.has(p.name)) picked.delete(p.name); else picked.add(p.name);
+    }
+    anchor = idx;
     redrawKeep();
     updatePickButtons();
   });
@@ -647,6 +658,7 @@ function updatePickButtons() {
 function startPick(m) {
   pickMode = pickMode === m ? null : m;
   picked.clear();
+  anchor = null;
   updatePickButtons();
   redrawKeep();
 }
@@ -663,6 +675,7 @@ document.getElementById("btnOk").onclick = () => {
   saveHidden();
   pickMode = null;
   picked.clear();
+  anchor = null;
   updatePickButtons();
   const box = document.getElementById("box");
   applyFilter({ left: box.scrollLeft, top: box.scrollTop });
